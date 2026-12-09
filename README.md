@@ -1,41 +1,45 @@
 # LogAnalyzer MCP Server
 
-**AI-powered log analysis for your editor.** Paste a log or point at a log file, and get the root cause, prioritized fixes, and ready-to-run debug commands, right inside Claude, Cursor, or any other MCP client.
-
 [![npm version](https://img.shields.io/npm/v/loganalyzer-mcp)](https://www.npmjs.com/package/loganalyzer-mcp)
 [![npm downloads](https://img.shields.io/npm/dt/loganalyzer-mcp)](https://www.npmjs.com/package/loganalyzer-mcp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Node.js](https://img.shields.io/badge/node-%3E%3D18-green)](https://nodejs.org/)
+[![Node.js](https://img.shields.io/badge/Node.js-18%2B-green)](https://nodejs.org/)
 
-## Features
+An MCP server that lets AI coding assistants (Cursor, Claude Desktop and other MCP clients) read your server logs, find the root cause of errors, and suggest fixes with commands you can run.
 
-- **Root-cause analysis**: an LLM (Google Gemini or Anthropic Claude) reads your logs and explains what went wrong, with a confidence score.
-- **Actionable fixes**: prioritized suggestions plus copy-paste debug commands.
-- **Live monitoring**: watch log files and catch new errors as they're written.
-- **Stack trace parsing**: Node/V8, Java, and Python traces are parsed into structured fields.
-- **Error history**: every analysis is saved to a local SQLite database you can query by file, severity, and date.
-- **Works without an API key**: with no key, the server still runs and falls back to local pattern matching.
+Point it at a log file and ask "why is this failing?" A full analysis averages 7.5 seconds. A quick scan for critical errors takes under a second.
 
-## Quick start
+## Why
 
-You need **Node.js 18+** and, for AI analysis, an API key from [Google AI Studio](https://aistudio.google.com/apikey) or the [Anthropic Console](https://console.anthropic.com/).
+Debugging from logs usually means scrolling through long files and pasting stack traces into a chat window. LogAnalyzer gives the assistant direct access to the log file, so it can find the errors and explain them in the same conversation where you're fixing the code.
 
-### Claude Code
+## What it does
+
+- **Root cause analysis.** Sends the relevant parts of a log to Gemini or Claude and returns the likely cause and suggested fixes in priority order.
+- **Quick scan.** Finds and classifies critical errors locally in under a second, with no API call.
+- **File watching.** Monitors log files and records new errors as they appear.
+- **Error history.** Stores past analyses in SQLite so you can query them later with pagination and filters.
+- **Works without an API key.** With no key set, it skips the AI step and still scans, watches and records errors locally (see [Running without an API key](#running-without-an-api-key)).
+
+## Install
+
+Requires Node.js 18 or later.
 
 ```bash
-claude mcp add loganalyzer -e LLM_PROVIDER=anthropic -e ANTHROPIC_API_KEY=your_key -- npx -y loganalyzer-mcp
+npm install -g loganalyzer-mcp
 ```
 
-### Claude Desktop, Cursor, and other MCP clients
+## Connect it to your MCP client
 
-Add this to your client's MCP config (`claude_desktop_config.json` for Claude Desktop, `~/.cursor/mcp.json` for Cursor):
+### Cursor
+
+Add this to your Cursor MCP settings:
 
 ```json
 {
   "mcpServers": {
     "loganalyzer": {
-      "command": "npx",
-      "args": ["-y", "loganalyzer-mcp"],
+      "command": "loganalyzer-mcp",
       "env": {
         "GEMINI_API_KEY": "your_gemini_api_key"
       }
@@ -44,85 +48,121 @@ Add this to your client's MCP config (`claude_desktop_config.json` for Claude De
 }
 ```
 
-To use Claude instead of Gemini, replace the `env` block with:
+### Claude Desktop, or using Claude as the model
 
 ```json
-"env": {
-  "LLM_PROVIDER": "anthropic",
-  "ANTHROPIC_API_KEY": "your_anthropic_api_key"
+{
+  "mcpServers": {
+    "loganalyzer": {
+      "command": "loganalyzer-mcp",
+      "env": {
+        "LLM_PROVIDER": "anthropic",
+        "ANTHROPIC_API_KEY": "your_anthropic_api_key"
+      }
+    }
+  }
 }
 ```
 
-Prefer a global install? Run `npm install -g loganalyzer-mcp` and use `"command": "loganalyzer-mcp"` with no `args`.
+The client starts the server when it needs it. Running `loganalyzer-mcp` on its own and seeing it exit right away is normal.
 
-Restart your client, then try asking:
+More detail: [Cursor setup](docs/cursor-integration.md) · [Claude Desktop setup](docs/claude-desktop.md) · [Example sessions](examples/sample-usage.md)
 
-```
-Debug these logs and tell me how to fix them: <paste logs>
-Start watching /var/log/app.log for errors
-Show me all critical errors from the last 24 hours
+## Example prompts
+
+Once it's connected, ask your assistant things like:
+
+```text
+Debug /var/log/app.log and tell me what's causing the 500 errors.
+Quick scan this log file for critical errors.
+Start watching /var/log/app.log and tell me when new errors show up.
+What's causing these database connection timeouts?
+Show me the recent errors you've recorded.
 ```
 
 ## Tools
 
-| Tool | What it does | Parameters |
-|------|--------------|------------|
-| `rapid_debug` | Fast triage: root cause, prioritized fixes, and debug commands | `logText` |
-| `analyze_log` | Deeper AI analysis with surrounding context | `logText`, `logFormat` (`auto` \| `json` \| `plain`), `contextLines` |
-| `quick_scan` | Local error detection in milliseconds, with no AI call | `logText` |
-| `watch_log_file` | Start monitoring a file for new errors | `filePath`, `pollInterval` |
-| `stop_watching` | Stop monitoring a file | `filePath` |
-| `list_watched_files` | List files being monitored | none |
-| `get_recent_errors` | Recent errors from monitored files | `filePath`, `limit` |
-| `get_error_history` | Query saved errors with filtering and pagination | `filePath`, `severity` (`low` \| `medium` \| `high` \| `critical`), `since`, `until`, `limit`, `offset` |
-
-The server also exposes three MCP resources: `loganalyzer://rapid-debug`, `loganalyzer://recent-errors`, and `loganalyzer://watched-files`.
+| Tool | What it does | Typical time |
+|------|--------------|--------------|
+| `rapid_debug` | Finds the root cause and returns suggested fixes with commands | 7.5 s average |
+| `quick_scan` | Local error detection and classification, no API call | under 1 s |
+| `analyze_log` | Deeper analysis with a fuller root-cause explanation | 10–15 s |
+| `watch_log_file` | Starts monitoring a log file for new errors | continuous |
+| `stop_watching` | Stops monitoring a file | instant |
+| `list_watched_files` | Lists the files being monitored | instant |
+| `get_recent_errors` | Returns recent errors and their analyses | instant |
+| `get_error_history` | Queries stored history in SQLite, with pagination and filters | instant |
 
 ## Configuration
-
-All settings are environment variables, set in your MCP client's `env` block or in a `.env` file.
 
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `LLM_PROVIDER` | `gemini` or `anthropic` | `gemini` |
-| `GEMINI_API_KEY` | Required when `LLM_PROVIDER=gemini` | none |
-| `ANTHROPIC_API_KEY` | Required when `LLM_PROVIDER=anthropic` | none |
-| `LLM_MODEL` | Override the model for the selected provider | `gemini-2.5-flash` / `claude-sonnet-5-5` |
-| `DB_PATH` | Where the SQLite error history is stored | `~/.loganalyzer/loganalyzer.db` |
+| `GEMINI_API_KEY` | Needed when `LLM_PROVIDER=gemini` | none |
+| `ANTHROPIC_API_KEY` | Needed when `LLM_PROVIDER=anthropic` | none |
+| `LLM_MODEL` | Overrides the model for the chosen provider | `gemini-2.5-flash` / `claude-sonnet-5-5` |
+| `DB_PATH` | Where the SQLite database is stored | `~/.loganalyzer/loganalyzer.db` |
+| `LOG_LEVEL` | `debug`, `info`, `warn` or `error` | `info` |
+| `MAX_FILE_SIZE` | Largest log file it will read | `10MB` |
 
-**No API key?** The server still starts. It logs a warning to stderr, disables AI analysis, and the tools keep working with local pattern matching, file watching, and history.
+### Running without an API key
 
-## Troubleshooting
+If there's no key for the selected provider, the server doesn't crash. It writes a warning to stderr, turns off the AI analysis, and keeps doing everything it can locally: pattern scanning, file watching, recording errors, and producing a basic diagnosis from known patterns.
 
-- **The server exits right away when I run it in a terminal.** That's expected. MCP servers talk over stdin/stdout and are started by your MCP client, not run by hand.
-- **Analysis says "AI analysis disabled".** No API key matches `LLM_PROVIDER`. Check that the key is in your client's `env` block and restart the client.
-- **Model not found errors.** Your key may not have access to the default model. Set `LLM_MODEL` to one it does.
-- **Install fails while building `better-sqlite3`.** It's a native module. Make sure you're on a current Node.js LTS release; prebuilt binaries are downloaded for most platforms.
-- **File watching doesn't pick anything up.** Use an absolute path and check that the file is readable by the user your MCP client runs as.
+## Performance
+
+Measured with the project's own test script (`npm run test-rapid`):
+
+- Full analysis (`rapid_debug`): 7.5 s on average, against a design target of 30 s
+- Quick scan: under 1 s
+
+Times depend on the size of the log and on the model provider's response time.
+
+## How it works
+
+1. The MCP client calls a tool with a log file path.
+2. The server reads the file (up to `MAX_FILE_SIZE`) and runs a local scan to find and classify error lines.
+3. For an analysis tool, it sends the relevant log sections to the configured model and asks for a root cause and fixes.
+4. Results go back to the client and are saved to SQLite for `get_recent_errors` and `get_error_history`.
+5. `watch_log_file` uses [chokidar](https://github.com/paulmillr/chokidar) to watch files across platforms and runs the same scan on new lines.
+
+**Built with:** TypeScript, Node.js, the MCP TypeScript SDK, the Gemini and Anthropic SDKs, better-sqlite3 and chokidar.
 
 ## Development
 
 ```bash
 git clone https://github.com/ChiragPatankar/loganalyzer-mcp.git
 cd loganalyzer-mcp
-npm ci
-npm run build
-npm test
+npm install
+npm run dev          # run the server from source
+npm test             # run the test suite
+npm run build        # compile to dist/
 ```
 
-`npm run dev` runs the server from source and `npm run analyze <logfile>` runs a quick CLI analysis. To test with an MCP client, point it at `node /absolute/path/to/loganalyzer-mcp/dist/src/server.js`.
+Helper scripts (from a clone, not the global install):
 
-More guides:
+```bash
+npm run analyze /path/to/logfile.log   # analyze a file from the command line
+npm run test-rapid                     # time the rapid_debug tool
+npm run validate                       # check the API connection
+```
 
-- [Cursor integration](docs/cursor-integration.md)
-- [Example usage](examples/sample-usage.md)
-- [Hardening notes](docs/hardening.md)
-- [Changelog](CHANGELOG.md)
+Hardening notes are in [docs/hardening.md](docs/hardening.md).
+
+## Troubleshooting
+
+- **The server exits as soon as I start it.** That's expected. MCP clients start it on demand.
+- **API key errors.** Check that the key matches the provider: `GEMINI_API_KEY` for `gemini`, `ANTHROPIC_API_KEY` for `anthropic`.
+- **File watching doesn't pick up changes.** Check the path and that the process can read the file.
 
 ## Contributing
 
-Issues and pull requests are welcome. Please run `npm run build && npm test` before opening a PR, and [open an issue](https://github.com/ChiragPatankar/loganalyzer-mcp/issues) first for larger changes.
+Issues and pull requests are welcome. For anything bigger than a small fix, open an [issue](https://github.com/ChiragPatankar/loganalyzer-mcp/issues) first so we can agree on the approach.
+
+1. Fork the repo and create a branch: `git checkout -b my-change`
+2. Make your change and run `npm test`
+3. Open a pull request describing what changed and why
 
 ## License
 
-[MIT](LICENSE) © Chirag Patankar
+MIT. See [LICENSE](LICENSE).
